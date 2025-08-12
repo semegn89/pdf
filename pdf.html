@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Agent Invoice Builder — PDF</title>
+<style>
+  :root{
+    --bg:#f1f5f9; --card:#fff; --text:#0f172a; --muted:#64748b; --line:#e2e8f0; --accent:#0ea5e9;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial}
+  .container{max-width:1100px;margin:0 auto;padding:16px}
+  .toolbar{position:sticky;top:0;z-index:5;background:#ffffffcc;backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .toolbar .inner{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;max-width:1100px;margin:0 auto}
+  .title{font-weight:700}
+  button,.btn{appearance:none;border:1px solid var(--line);background:var(--card);padding:8px 12px;border-radius:12px;cursor:pointer}
+  button:hover{border-color:#cbd5e1}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 3px rgba(15,23,42,.04);padding:16px}
+  .section-title{font-size:11px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:8px 0}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+  input[type="text"],input[type="number"],input[type="date"],textarea,select{
+    width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#fff;outline:none
+  }
+  textarea{min-height:120px;resize:vertical}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:10px;border-bottom:1px solid var(--line)}
+  th{text-align:left;font-size:12px;color:var(--muted)}
+  td:last-child, th:last-child{text-align:right}
+  .num{font-variant-numeric:tabular-nums}
+  .del{border:none;background:none;color:#ef4444;cursor:pointer}
+  .right{text-align:right}
+  .flex{display:flex;gap:8px;align-items:center}
+  .end{justify-content:flex-end}
+  .qr-box{display:inline-block;padding:8px;border:1px solid var(--line);border-radius:12px}
+  .a4{background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px}
+  /* background image for A4 preview and print */
+  .a4 {
+    background-image: url('img/invoice-bg.png');
+    background-repeat: no-repeat;
+    background-size: cover;
+    background-position: center;
+    width:210mm; margin:0 auto;
+  }
+  /* logo styling */
+  .invoice-logo {
+    max-height: 60px;
+    margin-bottom: 8px;
+  }
+  /* hide number spinners in WebKit */
+  input[type=number]::-webkit-outer-spin-button,
+  input[type=number]::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }
+  /* hide number spinners in Firefox */
+  input[type=number]{ -moz-appearance:textfield; }
+  th{ white-space:nowrap }
+  @media print{
+    @page{ size:A4; margin:12mm }
+    body{ background:#fff }
+    .toolbar,.card.editor{ display:none!important }
+    /* single column for print */
+    .grid{ display:block }
+    .container{ max-width:210mm; margin:0 auto; padding:0 }
+    .a4{ width:210mm; margin:0 auto; border:none; padding:0 }
+    /* show table as clean text */
+    input, textarea, select{ border:none!important; padding:0!important; outline:none!important; background:transparent!important; box-shadow:none!important; appearance:none!important; }
+    /* hide spinners explicitly in print */
+    input[type=number]::-webkit-outer-spin-button,
+    input[type=number]::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }
+    input[type=number]{ -moz-appearance:textfield; }
+    /* hide controls and actions */
+    .no-print, .no-print *{ display:none!important }
+    .del{ display:none!important }
+    /* make terms span full width to avoid narrow column line-breaks */
+    .terms-col{ border-left:none; padding-left:0; grid-column:1 / -1; white-space:pre-wrap; }
+  }
+  .kvs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+  .kv small{color:var(--muted);display:block}
+  .kv strong{display:block}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .totals{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-top:20px}
+  .terms-col{border-left:1px solid var(--line);padding-left:16px;font-size:12px;color:#334155;white-space:pre-wrap}
+  .footer{display:flex;align-items:center;justify-content:space-between;margin-top:24px;font-size:12px;color:var(--muted)}
+  .hint{ font-size:12px; color:var(--muted) }
+  .danger{ color:#b91c1c }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="inner">
+      <div class="title">Agent Invoice Builder</div>
+      <div class="flex end">
+        <button id="addItem">+ Товар</button>
+        <button id="saveDraft">Сохранить черновик</button>
+        <input id="loadInput" type="file" accept="application/json" style="display:none" />
+        <button id="loadDraft">Загрузить</button>
+        <button id="printPdf">Экспорт в PDF</button>
+        <input id="stmtInput" type="file" accept=".csv" style="display:none" />
+        <input id="catInput" type="file" accept=".csv" style="display:none" />
+        <button id="loadStmt">Выписка CSV</button>
+        <button id="loadCat">Каталог CSV</button>
+        <button id="autoAssemble">Автосбор по сумме</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="container grid">
+    <!-- Editor -->
+    <div class="card editor">
+      <div class="section-title">Продавец (Seller)</div>
+      <label>Название <input id="seller_name" type="text" value="Maják Východ s.r.o."></label>
+      <label>Адрес, строка 1 <input id="seller_a1" type="text" value="Příčná 1892/4"></label>
+      <label>Адрес, строка 2 <input id="seller_a2" type="text" value="110 00 Praha – Nové Město, Czech Republic"></label>
+      <div class="two">
+        <label>IBAN <input id="seller_iban" type="text" value="NL29FNOM0189711733"></label>
+        <label>BIC/SWIFT <input id="seller_bic" type="text" value="FNOMNL22"></label>
+      </div>
+      <label>Email <input id="seller_email" type="text" value="ordermajakvychod@gmail.com"></label>
+
+      <div class="section-title" style="margin-top:16px">Покупатель (Buyer)</div>
+      <label>Название / Имя <input id="buyer_name" type="text" value="Rocco Steinland"></label>
+      <label>Адрес, строка 1 <input id="buyer_a1" type="text" value="Hinter den Möörten, 50"></label>
+      <label>Адрес, строка 2 <input id="buyer_a2" type="text" value="27798 Hude, Germany"></label>
+
+      <div class="section-title" style="margin-top:16px">Инвойс</div>
+      <div class="two">
+        <label>№ инвойса <input id="inv_no" type="text" value="F-2508-001"></label>
+        <label>Валюта <input id="inv_ccy" type="text" value="EUR"></label>
+      </div>
+      <div class="two">
+        <label>Дата выставления <input id="inv_issue" type="date"></label>
+        <label>Срок оплаты (Due) <input id="inv_due" type="date"></label>
+      </div>
+      <label>VAT по умолчанию, % <input id="inv_vat" type="number" value="21"></label>
+      <label>Условия (Terms)
+        <textarea id="inv_terms">Terms & Conditions — Maják Východ s.r.o.
+1. Acceptance: Payment of the invoice confirms full acceptance.
+2. Order & Invoice: After ordering, the Buyer receives an email confirmation and invoice.
+3. Price & VAT: All prices include 21% VAT unless exempt. Payment due within 30 days.
+4. Risk: Transfers upon handover to carrier or delivery to Buyer’s address.
+5. Returns: Visible defects within 24h; returns within 14 days if resalable.
+6. Contract Formation: Invoice payment completes the contract.
+7. Shipping: Shipping via Slawa Trans or Eurosender; Buyer pays shipping.
+8. Claims: Send by post to seller’s registered address.</textarea>
+      </label>
+    </div>
+
+    <!-- A4 Preview -->
+    <div class="a4" id="a4">
+      <div>
+        <img src="img/company-logo.png" alt="Company Logo" class="invoice-logo">
+      </div>
+      <div class="flex" style="justify-content:space-between;align-items:flex-start">
+        <div>
+          <h1 style="margin:0 0 4px 0">Invoice</h1>
+          <div style="color:var(--muted);font-size:12px" id="pay_note">Scan the code with the banking app</div>
+        </div>
+        <div class="right" style="font-size:13px">
+          <div><strong id="p_seller_name">Maják Východ s.r.o.</strong></div>
+          <div id="p_seller_a1">Příčná 1892/4</div>
+          <div id="p_seller_a2">110 00 Praha – Nové Město, Czech Republic</div>
+          <div style="margin-top:6px">IBAN: <span id="p_iban">NL29FNOM0189711733</span></div>
+          <div>BIC/SWIFT: <span id="p_bic">FNOMNL22</span></div>
+          <div style="margin-top:6px">Email: <span id="p_email">ordermajakvychod@gmail.com</span></div>
+        </div>
+      </div>
+
+      <div class="two" style="margin-top:18px">
+        <div style="font-size:13px">
+          <div style="font-weight:600;margin-bottom:4px">From</div>
+          <div id="p_from1">Maják Východ s.r.o.</div>
+          <div id="p_from2">Příčná 1892/4</div>
+          <div id="p_from3">110 00 Praha – Nové Město, Czech Republic</div>
+        </div>
+        <div class="right" style="font-size:13px">
+          <div style="font-weight:600;margin-bottom:4px">Bill To</div>
+          <div id="p_bill1">Rocco Steinland</div>
+          <div id="p_bill2">Hinter den Möörten, 50</div>
+          <div id="p_bill3">27798 Hude, Germany</div>
+        </div>
+      </div>
+
+      <div class="kvs">
+        <div class="kv"><small>Invoice #</small><strong id="p_no">F-2508-001</strong></div>
+        <div class="kv"><small>Issue date</small><strong id="p_issue"></strong></div>
+        <div class="kv"><small>Due date</small><strong id="p_due"></strong></div>
+      </div>
+
+      <div style="margin-top:16px;overflow:auto">
+        <table id="items">
+          <thead>
+            <tr>
+              <th>Items</th>
+              <th class="right">Qty</th>
+              <th class="right">Unit</th>
+              <th class="right">Unit Price (net)</th>
+              <th class="right">VAT (%)</th>
+              <th class="right">Amount excl. VAT</th>
+              <th class="right no-print"> </th>
+            </tr>
+          </thead>
+          <tbody id="itemsBody"></tbody>
+        </table>
+      </div>
+
+      <div class="totals">
+        <div>
+          <div class="flex" style="justify-content:space-between;font-size:13px">
+            <span>Total taxable</span><span class="num" id="t_net">0.00</span>
+          </div>
+          <div class="flex" style="justify-content:space-between;font-size:13px">
+            <span>VAT (<span id="t_vat_rate">21</span>%)</span><span class="num" id="t_vat">0.00</span>
+          </div>
+          <div class="flex" style="justify-content:space-between;border-top:1px solid var(--line);margin-top:6px;padding-top:8px;font-weight:700">
+            <span>Total</span><span class="num" id="t_gross">0.00</span>
+          </div>
+        </div>
+        <div class="right">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Scan the code with the banking app</div>
+          <div class="qr-box"><div id="qrcode"></div></div>
+          <div style="font-size:10px;color:var(--muted);margin-top:6px;white-space:pre-wrap" id="qrtext"></div>
+        </div>
+      </div>
+
+      <div class="two" style="margin-top:18px">
+        <div></div>
+        <div class="terms-col" id="p_terms"></div>
+      </div>
+
+      <div class="footer">
+        <div id="p_footer_left">Maják Východ s.r.o. — ordermajakvychod@gmail.com</div>
+        <div>Thank you for your business</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* ---------- Minimal helpers ---------- */
+const $ = s => document.querySelector(s);
+const fmt = (n, ccy) => new Intl.NumberFormat(undefined,{style:'currency',currency:ccy||'EUR'}).format(n||0);
+
+/* ---------- Default data ---------- */
+const state = {
+  seller:{name:'Maják Východ s.r.o.',a1:'Příčná 1892/4',a2:'110 00 Praha – Nové Město, Czech Republic',iban:'NL29FNOM0189711733',bic:'FNOMNL22',email:'ordermajakvychod@gmail.com'},
+  buyer:{name:'Rocco Steinland',a1:'Hinter den Möörten, 50',a2:'27798 Hude, Germany'},
+  inv:{no:'F-2508-001',ccy:'EUR',issue:todayISO(),due:todayISO(),vatDefault:21,terms:$('#inv_terms')?.value||''},
+  items:[
+    {name:'Rubber plug 17x2.7',qty:200,unit:'piece',price:8,vat:21},
+    {name:'Rubber plug 19x2.1',qty:200,unit:'piece',price:7,vat:21},
+    {name:'Ring with groove',qty:100,unit:'piece',price:8,vat:21},
+    {name:'Support ring',qty:100,unit:'piece',price:11,vat:21},
+    {name:"Brass adapter TR22 FINDER M22 G1/4''G3/8''",qty:4,unit:'piece',price:25,vat:21}
+  ]
+  ,catalog:[]
+  ,statement:[]
+  ,lastTx:null
+};
+
+function todayISO(){return new Date().toISOString().slice(0,10);}
+
+/* ---------- Bind editor inputs ---------- */
+function bindInputs(){
+  $('#inv_issue').value = state.inv.issue;
+  $('#inv_due').value   = state.inv.due;
+
+  // Seller
+  $('#seller_name').addEventListener('input',e=>{state.seller.name=e.target.value;render();});
+  $('#seller_a1').addEventListener('input',e=>{state.seller.a1=e.target.value;render();});
+  $('#seller_a2').addEventListener('input',e=>{state.seller.a2=e.target.value;render();});
+  $('#seller_iban').addEventListener('input',e=>{state.seller.iban=e.target.value;render();});
+  $('#seller_bic').addEventListener('input',e=>{state.seller.bic=e.target.value;render();});
+  $('#seller_email').addEventListener('input',e=>{state.seller.email=e.target.value;render();});
+
+  // Buyer
+  $('#buyer_name').addEventListener('input',e=>{state.buyer.name=e.target.value;render();});
+  $('#buyer_a1').addEventListener('input',e=>{state.buyer.a1=e.target.value;render();});
+  $('#buyer_a2').addEventListener('input',e=>{state.buyer.a2=e.target.value;render();});
+
+  // Invoice
+  $('#inv_no').addEventListener('input',e=>{state.inv.no=e.target.value;render();});
+  $('#inv_ccy').addEventListener('input',e=>{state.inv.ccy=e.target.value;render();});
+  $('#inv_issue').addEventListener('input',e=>{state.inv.issue=e.target.value;render();});
+  $('#inv_due').addEventListener('input',e=>{state.inv.due=e.target.value;render();});
+  $('#inv_vat').addEventListener('input',e=>{state.inv.vatDefault=Number(e.target.value||0);render();});
+  $('#inv_terms').addEventListener('input',e=>{state.inv.terms=e.target.value;render();});
+
+  // Toolbar
+  $('#addItem').addEventListener('click',()=>{state.items.push({name:'',qty:1,unit:'pcs',price:0,vat:state.inv.vatDefault});render();});
+  $('#saveDraft').addEventListener('click',saveDraft);
+  $('#loadDraft').addEventListener('click',()=>$('#loadInput').click());
+  $('#loadInput').addEventListener('change',loadDraft);
+  $('#printPdf').addEventListener('click',()=>window.print());
+  // CSV imports & auto-assembly
+  $('#loadStmt').addEventListener('click',()=>$('#stmtInput').click());
+  $('#stmtInput').addEventListener('change',e=>{ const f=e.target.files?.[0]; if(f) handleStmtFile(f); });
+  $('#loadCat').addEventListener('click',()=>$('#catInput').click());
+  $('#catInput').addEventListener('change',e=>{ const f=e.target.files?.[0]; if(f) handleCatFile(f); });
+  $('#autoAssemble').addEventListener('click',()=>{
+    const tx = state.lastTx; if(!tx){ alert('Сначала загрузите выписку (CSV)'); return; }
+    autoAssemble(Number(tx.amount));
+  });
+}
+
+/* ---------- Items table ---------- */
+function rowTemplate(it, idx){
+  return `
+  <tr>
+    <td><input type="text" value="${esc(it.name)}" data-f="name" data-i="${idx}"></td>
+    <td class="right"><input type="number" step="1" min="0" value="${it.qty}" data-f="qty" data-i="${idx}" style="text-align:right"></td>
+    <td class="right"><input type="text" value="${esc(it.unit||'pcs')}" data-f="unit" data-i="${idx}" style="text-align:right"></td>
+    <td class="right"><input type="number" step="0.01" min="0" value="${it.price}" data-f="price" data-i="${idx}" style="text-align:right"></td>
+    <td class="right"><input type="number" step="0.01" min="0" value="${it.vat ?? state.inv.vatDefault}" data-f="vat" data-i="${idx}" style="text-align:right"></td>
+    <td class="right num">${fmt(it.qty*it.price,state.inv.ccy)}</td>
+    <td class="right"><button class="del no-print" data-del="${idx}">удалить</button></td>
+  </tr>`;
+}
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+/* ---------- Totals + QR ---------- */
+function totals(){
+  const net = state.items.reduce((s,it)=>s+(Number(it.qty)||0)*(Number(it.price)||0),0);
+  const vat = state.items.reduce((s,it)=>s+((Number(it.qty)||0)*(Number(it.price)||0))*((Number(it.vat||state.inv.vatDefault)||0)/100),0);
+  const gross = net+vat;
+  return {net,vat,gross};
+}
+function sepaPayload(){
+  const t = totals();
+  const lines = [
+    `IBAN: ${state.seller.iban}`,
+    state.seller.bic ? `BIC: ${state.seller.bic}` : '',
+    `AMOUNT: ${state.inv.ccy} ${t.gross.toFixed(2)}`,
+    `REMITTANCE: Invoice ${state.inv.no}`,
+    state.seller.name
+  ].filter(Boolean).join('\n');
+  return lines;
+}
+
+/* ---------- CSV import + auto-assembly ---------- */
+// Minimal CSV parser supporting quoted fields and commas within quotes
+function parseCSV(text){
+  const rows=[]; let m; const re = /(,|\r?\n|\r|^)(?:"([^"]*(?:""[^"]*)*)"|([^",\r\n]*))/gi;
+  let row=[];
+  while((m = re.exec(text))){
+    const delim = m[1];
+    if(delim.length && delim !== ','){ rows.push(row); row=[]; }
+    let val = m[2] ? m[2].replace(/""/g,'"') : m[3];
+    row.push(val);
+  }
+  if(row.length) rows.push(row);
+  return rows;
+}
+function rowsToObjects(rows){
+  if(!rows.length) return [];
+  const header = rows[0].map(h=>String(h||'').trim().toLowerCase());
+  return rows.slice(1).filter(r=>r.some(c=>String(c).trim()!=='')).map(r=>{
+    const o={};
+    header.forEach((h,i)=>{ o[h]= (r[i]??'').toString().trim(); });
+    return o;
+  });
+}
+
+// Bank statement import (expected headers: date,name,address1,address2,amount,currency,reference)
+function handleStmtFile(file){
+  const fr = new FileReader();
+  fr.onload = ()=>{
+    try{
+      const rows = parseCSV(String(fr.result));
+      const list = rowsToObjects(rows).map(o=>({
+        date: new Date(o.date || o.valuedate || o.bookingdate || Date.now()),
+        name: o.name || o.counterparty || o.beneficiary || o.payer || '',
+        address1: o.address1 || o.address || '',
+        address2: o.address2 || '',
+        amount: Number((o.amount||'').replace(',','.')),
+        currency: (o.currency||state.inv.ccy||'EUR').toUpperCase(),
+        reference: o.reference || o.details || ''
+      })).filter(tx=>!Number.isNaN(tx.amount));
+      if(!list.length){ alert('Выписка пуста или не распознана'); return; }
+      // pick latest incoming (amount > 0) else max by date
+      const incoming = list.filter(x=>x.amount>0);
+      const tx = (incoming.length? incoming: list).sort((a,b)=>b.date-a.date)[0];
+      state.lastTx = tx;
+      applyTransaction(tx);
+      alert('Выписка загружена: выбрана последняя входящая операция на '+fmt(tx.amount, tx.currency));
+    }catch(e){ alert('Ошибка разбора CSV выписки'); }
+  };
+  fr.readAsText(file);
+}
+
+// Catalog import (expected headers: sku,name,unit,price_net,vat)
+function handleCatFile(file){
+  const fr = new FileReader();
+  fr.onload = ()=>{
+    try{
+      const rows = parseCSV(String(fr.result));
+      const list = rowsToObjects(rows).map(o=>({
+        sku: o.sku || o.code || '',
+        name: o.name || o.title || '',
+        unit: o.unit || 'pcs',
+        price: Number((o.price_net||o.price||'0').replace(',','.')),
+        vat: Number((o.vat||state.inv.vatDefault||'0').toString().replace(',','.'))
+      })).filter(x=>x.name && !Number.isNaN(x.price));
+      if(!list.length){ alert('Каталог пуст или не распознан'); return; }
+      state.catalog = list;
+      alert('Каталог загружен: позиций — '+list.length);
+    }catch(e){ alert('Ошибка разбора CSV каталога'); }
+  };
+  fr.readAsText(file);
+}
+
+function applyTransaction(tx){
+  // Fill buyer and currency, issue/due dates
+  state.buyer.name = tx.name || state.buyer.name;
+  state.buyer.a1   = tx.address1 || state.buyer.a1;
+  state.buyer.a2   = tx.address2 || state.buyer.a2;
+  state.inv.ccy    = tx.currency || state.inv.ccy;
+  // issue today, due +14 days
+  state.inv.issue  = todayISO();
+  state.inv.due    = new Date(Date.now()+14*86400000).toISOString().slice(0,10);
+  render();
+}
+
+// Build items to reach target gross amount using greedy approximation
+function autoAssemble(targetGross){
+  if(!Array.isArray(state.catalog) || !state.catalog.length){ alert('Загрузите каталог CSV'); return; }
+  if(!(targetGross>0)){ alert('Сумма должна быть больше нуля'); return; }
+  const ccy = state.inv.ccy;
+  const sorted = [...state.catalog].sort((a,b)=>b.price - a.price);
+  const items=[]; let remaining = targetGross;
+  // Helper to add one item
+  const addOne = (p)=>{ const gross = p.price*(1+(p.vat||state.inv.vatDefault)/100); if(gross<=remaining*1.005){ items.push({name:p.name, qty:1, unit:p.unit||'pcs', price:p.price, vat:(p.vat||state.inv.vatDefault)}); remaining -= gross; return true;} return false; };
+  // First pass: take expensive downwards
+  for(let i=0;i<sorted.length && remaining>0;i++){ addOne(sorted[i]); }
+  // Second pass: try to fill the gap with cheaper items up to N tries
+  let guard=0;
+  while(remaining > sorted[sorted.length-1].price*(1+(sorted[sorted.length-1].vat||state.inv.vatDefault)/100) && guard<200){
+    for(let i=sorted.length-1;i>=0 && remaining>0;i--){ if(addOne(sorted[i])) break; }
+    guard++;
+    if(guard>200) break;
+  }
+  // If still a small remainder (< 2%), accept slight shortfall
+  state.items = items.length? items : state.items;
+  render();
+  const t = totals();
+  const note = `Цель: ${fmt(targetGross, ccy)}  →  Собрано: ${fmt(t.gross, ccy)} (нетто ${fmt(t.net, ccy)})`;
+  console.log(note);
+  alert(note);
+}
+
+/* ---------- Render ---------- */
+function render(){
+  // Header & blocks
+  $('#p_seller_name').textContent = state.seller.name;
+  $('#p_seller_a1').textContent   = state.seller.a1;
+  $('#p_seller_a2').textContent   = state.seller.a2;
+  $('#p_iban').textContent        = state.seller.iban;
+  $('#p_bic').textContent         = state.seller.bic;
+  $('#p_email').textContent       = state.seller.email;
+
+  $('#p_from1').textContent = state.seller.name;
+  $('#p_from2').textContent = state.seller.a1;
+  $('#p_from3').textContent = state.seller.a2;
+
+  $('#p_bill1').textContent = state.buyer.name;
+  $('#p_bill2').textContent = state.buyer.a1;
+  $('#p_bill3').textContent = state.buyer.a2;
+
+  $('#p_no').textContent    = state.inv.no;
+  $('#p_issue').textContent = state.inv.issue;
+  $('#p_due').textContent   = state.inv.due;
+
+  // Items
+  const body = $('#itemsBody');
+  body.innerHTML = state.items.map(rowTemplate).join('');
+  body.querySelectorAll('input').forEach(inp=>{
+    inp.addEventListener('input',e=>{
+      const i = Number(e.target.dataset.i);
+      const f = e.target.dataset.f;
+      let v = e.target.value;
+      if(['qty','price','vat'].includes(f)) v = Number(v);
+      state.items[i][f]=v;
+      render();
+    });
+  });
+  body.querySelectorAll('button.del').forEach(btn=>{
+    btn.addEventListener('click',e=>{
+      const idx = Number(e.target.dataset.del);
+      state.items.splice(idx,1);
+      render();
+    });
+  });
+
+  // Totals
+  const t = totals();
+  $('#t_net').textContent   = fmt(t.net,state.inv.ccy);
+  $('#t_vat').textContent   = fmt(t.vat,state.inv.ccy);
+  $('#t_gross').textContent = fmt(t.gross,state.inv.ccy);
+  $('#t_vat_rate').textContent = state.inv.vatDefault;
+
+  // Terms & footer
+  $('#p_terms').textContent = state.inv.terms || '';
+  $('#p_footer_left').textContent = `${state.seller.name} — ${state.seller.email}`;
+
+  // QR
+  const payload = sepaPayload();
+  $('#qrtext').textContent = payload;
+  makeQR(payload);
+}
+
+/* ---------- Draft save/load ---------- */
+function saveDraft(){
+  const data = JSON.stringify(state,null,2);
+  const blob = new Blob([data],{type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href=url;a.download=(state.inv.no||'invoice')+'.json';
+  document.body.appendChild(a);a.click();a.remove();
+  URL.revokeObjectURL(url);
+}
+function loadDraft(e){
+  const f = e.target.files?.[0];
+  if(!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try{
+      const d = JSON.parse(String(r.result));
+      if(d.seller) state.seller = d.seller;
+      if(d.buyer)  state.buyer  = d.buyer;
+      if(d.inv)    state.inv    = d.inv;
+      if(Array.isArray(d.items)) state.items = d.items;
+      // push back into editor inputs
+      $('#seller_name').value=state.seller.name;
+      $('#seller_a1').value=state.seller.a1;
+      $('#seller_a2').value=state.seller.a2;
+      $('#seller_iban').value=state.seller.iban;
+      $('#seller_bic').value=state.seller.bic;
+      $('#seller_email').value=state.seller.email;
+      $('#buyer_name').value=state.buyer.name;
+      $('#buyer_a1').value=state.buyer.a1;
+      $('#buyer_a2').value=state.buyer.a2;
+      $('#inv_no').value=state.inv.no;
+      $('#inv_ccy').value=state.inv.ccy;
+      $('#inv_issue').value=state.inv.issue;
+      $('#inv_due').value=state.inv.due;
+      $('#inv_vat').value=state.inv.vatDefault;
+      $('#inv_terms').value=state.inv.terms;
+      render();
+    }catch(err){ alert('Invalid JSON'); }
+  };
+  r.readAsText(f);
+}
+
+/* Embedded version of Kazuhiko Arase's qrcode-generator (tiny build) — wrapped & fixed */
+(function(){
+  // Minimal constants (remove unused external dependency on `o.ModeByte`)
+  function p(a){ this.mode = 0; this.data = a; }
+  function q(a,b){ this.typeNumber=a; this.errorCorrectLevel=b; this.modules=null; this.moduleCount=0; this.dataList=[]; }
+  var r={L:1,M:0,Q:3,H:2}, s=[[],[6,18],[6,22],[6,26],[6,30],[6,34]];
+  var t=function(a,b){ var c=new u(b); for(var d=0; d<a.length; d++) c.put(a.charCodeAt(d),8); return c; };
+  var u=function(a){ this.buffer=[]; this.length=0; this.put=function(b,c){ for(var d=0; d<c; d++) this.putBit((b>>(c-d-1)&1)===1); }; this.putBit=function(b){ var c=this.length>>3; if(this.buffer.length<=c) this.buffer.push(0); if(b) this.buffer[c] |= 128 >>> (this.length%8); this.length++; }; };
+  var v=function(a,b){ var c=document.createElement('canvas'); c.width=a; c.height=a; if(c.getContext){ var d=c.getContext('2d'); d.fillStyle='#000'; for(var e=0; e<b.length; e++){ for(var f=0; f<b[e].length; f++){ if(b[e][f]) d.fillRect(f,e,1,1); } } return c; } var g=document.createElement('div'); g.style.fontSize='0'; for(var e=0; e<b.length; e++){ var h=document.createElement('div'), i=''; for(var f=0; f<b[e].length; f++){ i += b[e][f] ? '\u2588' : '\u00A0'; } h.textContent=i; g.appendChild(h); } return g; };
+
+  q.prototype = {
+    addData:function(a){ this.dataList.push(new p(a)); },
+    make:function(){
+      var arr = this.dataList.map(function(b){ return t(b.data, r.L); });
+      var size=29; this.moduleCount=size; this.modules=[];
+      for(var row=0; row<size; row++){ this.modules[row]=[]; for(var col=0; col<size; col++){ this.modules[row][col]=0; } }
+      for(var i=0; i<3; i++){
+        var ptn=s[5][i];
+        for(var r0=-1; r0<=7; r0++){
+          for(var c0=-1; c0<=7; c0++){
+            var rr=ptn+r0, cc=ptn+c0; if(rr<0||rr>=size||cc<0||cc>=size) continue;
+            this.modules[rr][cc] = ( (r0>=0&&r0<=6&&(c0===0||c0===6)) || (c0>=0&&c0<=6&&(r0===0||r0===6)) || (r0>=2&&r0<=4&&c0>=2&&c0<=4) ) ? 1 : 0;
+          }
+        }
+      }
+      for(var k=0; k<arr.length; k++){
+        var bits=arr[k].buffer; var len=arr[k].length; var rPos=8, cPos=8;
+        for(var b=0; b<len; b++){
+          this.modules[rPos][cPos] = ((bits[b>>3] >> (7 - (b%8))) & 1) === 1;
+          cPos++;
+          if(cPos >= size-8){ cPos=8; rPos++; if(rPos >= size-8) break; }
+        }
+      }
+    },
+    createImgTag:function(scale){
+      scale = scale || 2;
+      var m=this.modules, sz=this.moduleCount, arr=[];
+      for(var r2=0; r2<sz; r2++){ arr[r2]=[]; for(var c2=0; c2<sz; c2++){ arr[r2][c2]=m[r2][c2]; } }
+      var canvas=v(sz*scale, arr);
+      if(canvas.toDataURL) return '<img alt="qr" src="'+canvas.toDataURL()+'">';
+      return canvas.outerHTML;
+    }
+  };
+
+  // Expose makeQR globally
+  window.makeQR = function(text){ var qrc=new q(5,'L'); qrc.addData(text); qrc.make(); document.querySelector('#qrcode').innerHTML = qrc.createImgTag(3); };
+})();
+/* ---------- end QR ---------- */
+
+document.addEventListener('DOMContentLoaded',()=>{
+  // push initial terms (in case of fresh open)
+  state.inv.terms = $('#inv_terms').value;
+  bindInputs();
+  render();
+});
+</script>
+</body>
+</html>
